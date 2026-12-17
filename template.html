@@ -69,10 +69,10 @@ h2{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)
  <div class="panel"><h2>Land included</h2>
   <label><input type="checkbox" id="ant" checked><span>Antarctica<small>Counts toward the percentage</small></span></label>
   <h2 style="margin-top:14px">Good to know</h2>
-  <p>Straight-line distance over the globe. All three views keep areas honest, so the orange you see is in proportion. The polar views each show one half of the globe, from the pole to the equator, while the percentage always counts all land. Map data: Natural Earth 1:10m. Grid cells are 0.25°, so shorelines look blocky up close. Antarctic ice shelves count as water.</p></div>
+  <p>Straight-line distance over the globe. All three views keep areas honest, so the orange you see is in proportion. The polar views each show one half of the globe, from the pole to the equator, while the percentage always counts all land. Map data: Natural Earth. State and province lines are shown for nine large countries, including the United States, Canada, Brazil, Russia, China, India and Australia. Grid cells are 0.25°, so shorelines look blocky up close. Antarctic ice shelves count as water.</p></div>
 </div>
 <script>
-const DATA="__DATA__", BOULDER=__BOULDER__;
+const DATA="__DATA__", BORDERS="__BORDERS__", BOULDER=__BOULDER__;
 const W=1440,H=720,N=W*H, KEYS=__KEYS__;
 const INFO={ocean:["Oceans and connected seas","Always on"],black:["Black Sea","Technically joined to the ocean"],
 caspian:["Caspian Sea",""],l50:["Lakes over 50,000 km²","Superior, Victoria, Huron, Michigan"],
@@ -86,12 +86,16 @@ const rowW=Float64Array.from({length:H},(_,y)=>Math.cos((90-(y+.5)/4)*Math.PI/18
 const fmt=km=>miles?Math.round(km*0.621371).toLocaleString()+" mi":Math.round(km).toLocaleString()+" km";
 const boulderKm=()=>Math.min(...[...on].map(k=>BOULDER[k]));
 
+const gunzip=b64=>new Response(new Blob([Uint8Array.from(atob(b64),ch=>ch.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+let borders=[[],[]];                   // [country lines, state lines]; each line is a flat list lon,lat,lon,lat,...
 async function load(){
-  const bin=Uint8Array.from(atob(DATA),c=>c.charCodeAt(0));
-  const buf=await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+  const buf=await gunzip(DATA);
   cat=new Uint8Array(buf,0,N);
   KEYS.forEach((k,i)=>{const a=new Uint16Array(buf.slice(N+i*N*2,N+(i+1)*N*2));
     for(let y=0;y<H;y++)for(let x=1;x<W;x++)a[y*W+x]+=a[y*W+x-1];D[k]=a;});
+  const b=new Int16Array(await gunzip(BORDERS));let p=0;
+  borders=[0,1].map(()=>Array.from({length:b[p++]},()=>{const n=b[p++],line=new Float32Array(n*2);let x=0,y=0;
+    for(let k=0;k<n;k++){x+=b[p++];y+=b[p++];line[2*k]=x/100;line[2*k+1]=y/100;}return line;}));
 }
 // Equal Earth projection
 const A1=1.340264,A2=-0.081106,A3=0.000893,A4=0.003796,M=Math.sqrt(3)/2;
@@ -123,9 +127,14 @@ function project(lon,lat){
   return[(x/R2+1)*WO/2,(1-y/R2)*HO/2];
 }
 const FULL=matchMedia("(orientation:landscape) and (max-height:540px)");
-let off,offctx,offimg,off32, z=1,cx,cy, lastGesture=0, queued=false;
+let off,offctx,offimg,off32,paths, z=1,cx,cy, lastGesture=0, queued=false;
 function buildWorld(){
   WO=view==="world"?2160:1500;HO=view==="world"?Math.round(WO*YMAX/XMAX):WO;z=1;cx=WO/2;cy=HO/2;
+  paths=borders.map(set=>{const path=new Path2D();     // border lines, projected once per view
+    for(const line of set){let pen=false,last=0;for(let k=0;k<line.length;k+=2){const q=project(line[k],line[k+1]);
+      if(!q||(view==="world"&&Math.abs(line[k]-last)>180)){pen=false;last=line[k];continue;}   // lift the pen at the map edge
+      pen?path.lineTo(q[0],q[1]):path.moveTo(q[0],q[1]);pen=true;last=line[k];}}
+    return path;});
   off=document.createElement("canvas");off.width=WO;off.height=HO;offctx=off.getContext("2d");
   offimg=offctx.createImageData(WO,HO);off32=new Uint32Array(offimg.data.buffer);pix=new Int32Array(WO*HO).fill(-1);
   if(view!=="world"){for(let j=0;j<HO;j++)for(let i=0;i<WO;i++){const p=unproject(i+.5,j+.5);if(p)pix[j*WO+i]=cell(p[0],p[1]);}return;}
@@ -165,7 +174,11 @@ function paint(){                      // copy the current window of the world o
   const w=c.width,h=c.height,s=fit()*z;
   ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle="#0f1720";ctx.fillRect(0,0,w,h);
   ctx.imageSmoothingEnabled=s<1.5;
-  ctx.setTransform(s,0,0,s,w/2-cx*s,h/2-cy*s);ctx.drawImage(off,0,0);ctx.setTransform(1,0,0,1,0,0);
+  ctx.setTransform(s,0,0,s,w/2-cx*s,h/2-cy*s);ctx.drawImage(off,0,0);
+  const px=w/c.clientWidth/s;ctx.lineJoin="round";      // px = one screen point, so lines stay thin at any zoom
+  ctx.lineWidth=.4*px;ctx.strokeStyle="rgba(15,23,32,.3)";ctx.stroke(paths[1]);
+  ctx.lineWidth=.55*px;ctx.strokeStyle="rgba(15,23,32,.5)";ctx.stroke(paths[0]);
+  ctx.setTransform(1,0,0,1,0,0);
   const m=probe&&project(probe.lon,probe.lat);
   if(m){const r=w/c.clientWidth;ctx.beginPath();ctx.arc((m[0]-cx)*s+w/2,(m[1]-cy)*s+h/2,6*r,0,7);ctx.strokeStyle="#fff";ctx.lineWidth=2*r;ctx.stroke();}
   $("reset").hidden=z===1;c.style.touchAction=z>1||FULL.matches?"none":"pan-y";
