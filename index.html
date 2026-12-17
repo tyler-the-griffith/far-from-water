@@ -183,11 +183,17 @@ function paint(){                      // copy the current window of the world o
   $("reset").hidden=z===1;c.style.touchAction=z>1||FULL.matches?"none":"pan-y";
 }
 const schedule=()=>{if(!queued){queued=true;requestAnimationFrame(()=>{queued=false;paint();});}};
+// Plain-words name for the ticked water, used in the headline sentence
+function waterName(){
+  if(["l50","l10","l25","l1"].some(k=>on.has(k)))return"the ocean or big lakes";
+  const names=["the ocean",...[["black","the Black Sea"],["caspian","the Caspian Sea"],["chad","Lake Chad"]].filter(p=>on.has(p[0])).map(p=>p[1])];
+  return names.length<3?names.join(" or "):names.slice(0,-1).join(", ")+" or "+names[names.length-1];
+}
 function stats(){
   const ant=$("ant").checked, maxY=ant?H:600; let all=0,far=0;
   for(let y=0;y<maxY;y++){let a=0,f=0;for(let i=y*W,e=i+W;i<e;i++)if(cat[i]===1){a++;if(cur[i]>threshold)f++;}all+=a*rowW[y];far+=f*rowW[y];}
   const v=100*far/all; $("pct").textContent=(v>0&&v<0.1?"<0.1":v.toFixed(1))+"%";
-  $("caption").textContent="of Earth's land"+(ant?"":" (without Antarctica)")+" is more than "+fmt(threshold)+" from the selected water";
+  $("caption").textContent="of Earth's land"+(ant?"":" (without Antarctica)")+" is more than "+fmt(threshold)+" from "+waterName();
 }
 function update(){
   threshold=+$("slider").value;
