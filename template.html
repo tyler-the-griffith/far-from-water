@@ -37,10 +37,12 @@ h2{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)
  h1,#intro,#legend,.grid{display:none}
  #stage{position:fixed;top:0;left:0;right:0;bottom:0;margin:0}
  canvas{height:100%}
- #readout,#probe,#controls{position:fixed;z-index:2;margin:0;border-radius:10px}
+ #readout,#probe,#controls,#views{position:fixed;z-index:2;margin:0;border-radius:10px}
  #readout{top:max(8px,env(safe-area-inset-top));left:max(10px,env(safe-area-inset-left));background:rgba(15,23,32,.72);padding:2px 10px;pointer-events:none}
  #pct{font-size:26px;margin:0}#caption{display:none}
- #probe{top:max(8px,env(safe-area-inset-top));right:max(10px,env(safe-area-inset-right));background:rgba(24,34,46,.85);padding:6px 10px;max-width:44vw;font-size:13px}
+ #views{top:max(8px,env(safe-area-inset-top));right:max(10px,env(safe-area-inset-right));gap:6px}
+ #views button{padding:5px 10px;font-size:13px;background:rgba(15,23,32,.8)}
+ #probe{top:calc(max(8px,env(safe-area-inset-top)) + 40px);right:max(10px,env(safe-area-inset-right));background:rgba(24,34,46,.85);padding:6px 10px;max-width:44vw;font-size:13px}
  #controls{left:max(10px,env(safe-area-inset-left));right:max(10px,env(safe-area-inset-right));bottom:max(8px,env(safe-area-inset-bottom));background:rgba(24,34,46,.85);padding:4px 12px;display:flex;align-items:center;gap:12px}
  #controls>.row{display:contents}
  #dist{order:1;font-size:17px;min-width:82px}#slider{order:2;flex:1;min-width:0}#btns{order:3;flex-wrap:nowrap}
@@ -52,7 +54,8 @@ h2{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)
 <p id="intro">Highlights all land farther than your chosen distance from the water you pick.</p>
 <div id="readout"><div id="pct">…</div><p id="caption">Unpacking map data</p></div>
 <div id="stage"><canvas id="map" role="img" aria-label="World map with far-from-water land highlighted"></canvas><button id="reset" hidden>Reset zoom</button></div>
-<p id="legend"><span class="key" style="background:var(--hot);margin-left:0"></span>farther<span class="key" style="background:var(--land)"></span>closer<span class="key" style="background:var(--water)"></span>water that counts. Tap the map to measure a spot. Pinch to zoom, or turn your phone sideways for a full-screen map.</p>
+<div class="row" id="views"><button data-view="world">World</button><button data-view="north">North Pole</button><button data-view="south">South Pole</button></div>
+<p id="legend" style="margin-top:10px"><span class="key" style="background:var(--hot);margin-left:0"></span>farther<span class="key" style="background:var(--land)"></span>closer<span class="key" style="background:var(--water)"></span>water that counts. Tap the map to measure a spot. Pinch to zoom, or turn your phone sideways for a full-screen map.</p>
 <div class="panel" id="probe" hidden><div class="row" style="justify-content:space-between"><span id="probeText"></span><button id="useProbe">Use this distance</button></div></div>
 <div class="panel" id="controls">
  <div class="row" style="justify-content:space-between"><span id="dist"></span>
@@ -66,7 +69,7 @@ h2{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)
  <div class="panel"><h2>Land included</h2>
   <label><input type="checkbox" id="ant" checked><span>Antarctica<small>Counts toward the percentage</small></span></label>
   <h2 style="margin-top:14px">Good to know</h2>
-  <p>Straight-line distance over the globe. The Equal Earth projection keeps areas honest, so the orange you see matches the percentage. Map data: Natural Earth 1:10m. Grid cells are 0.25°, so shorelines look blocky up close. Antarctic ice shelves count as water.</p></div>
+  <p>Straight-line distance over the globe. All three views keep areas honest, so the orange you see is in proportion. The polar views each show one half of the globe, from the pole to the equator, while the percentage always counts all land. Map data: Natural Earth 1:10m. Grid cells are 0.25°, so shorelines look blocky up close. Antarctic ice shelves count as water.</p></div>
 </div>
 <script>
 const DATA="__DATA__", BOULDER=__BOULDER__;
@@ -102,12 +105,30 @@ function inverse(x,y){
 const cell=(lon,lat)=>Math.min(H-1,Math.floor((90-lat)*4))*W+Math.min(W-1,Math.floor((lon+180)*4));
 // The whole world is painted once onto a hidden canvas (WO x HO). The visible canvas shows a
 // zoomed and panned window onto it, so pinching never has to redo the projection maths.
-const WO=2160,HO=Math.round(WO*YMAX/XMAX),MAXZOOM=8,c=$("map");
+const MAXZOOM=8,R2=Math.SQRT2,c=$("map");
+let WO,HO,view="world";                // view: "world" (Equal Earth), "north" or "south" (Lambert azimuthal equal-area, one hemisphere)
+// Hidden-canvas pixel -> [lon,lat], or null if the pixel is outside the map
+function unproject(wx,wy){
+  if(view==="world")return inverse((2*wx/WO-1)*XMAX,(1-2*wy/HO)*YMAX);
+  const x=(2*wx/WO-1)*R2,y=(1-2*wy/HO)*R2,rho=Math.hypot(x,y);if(rho>R2)return null;
+  const ang=2*Math.asin(rho/2)*180/Math.PI,n=view==="north";      // ang = degrees away from the pole
+  return[Math.atan2(x,n?-y:y)*180/Math.PI,n?90-ang:ang-90];
+}
+// [lon,lat] -> hidden-canvas pixel, or null if that place is not in this view
+function project(lon,lat){
+  const l=lon*Math.PI/180,p=lat*Math.PI/180;
+  if(view==="world"){const t=Math.asin(M*Math.sin(p));return[(l*Math.cos(t)/(M*dy(t))/XMAX+1)*WO/2,(1-fy(t)/YMAX)*HO/2];}
+  const n=view==="north";if(n?lat<0:lat>0)return null;
+  const rho=2*Math.sin((Math.PI/2-Math.abs(p))/2),x=rho*Math.sin(l),y=(n?-1:1)*rho*Math.cos(l);
+  return[(x/R2+1)*WO/2,(1-y/R2)*HO/2];
+}
 const FULL=matchMedia("(orientation:landscape) and (max-height:540px)");
-let off,offctx,offimg,off32, z=1,cx=WO/2,cy=HO/2, lastGesture=0, queued=false;
+let off,offctx,offimg,off32, z=1,cx,cy, lastGesture=0, queued=false;
 function buildWorld(){
+  WO=view==="world"?2160:1500;HO=view==="world"?Math.round(WO*YMAX/XMAX):WO;z=1;cx=WO/2;cy=HO/2;
   off=document.createElement("canvas");off.width=WO;off.height=HO;offctx=off.getContext("2d");
   offimg=offctx.createImageData(WO,HO);off32=new Uint32Array(offimg.data.buffer);pix=new Int32Array(WO*HO).fill(-1);
+  if(view!=="world"){for(let j=0;j<HO;j++)for(let i=0;i<WO;i++){const p=unproject(i+.5,j+.5);if(p)pix[j*WO+i]=cell(p[0],p[1]);}return;}
   for(let j=0;j<HO;j++){               // latitude depends only on the row, so solve it once per row
     const y=(1-2*(j+.5)/HO)*YMAX;let t=y/A1;for(let n=0;n<8;n++)t-=(fy(t)-y)/dy(t);
     const s=Math.sin(t)/M;if(Math.abs(s)>1)continue;
@@ -120,7 +141,7 @@ function clampView(){
   cx=hw>=WO/2?WO/2:Math.min(WO-hw,Math.max(hw,cx));cy=hh>=HO/2?HO/2:Math.min(HO-hh,Math.max(hh,cy));
 }
 function size(){
-  c.style.height=FULL.matches?"":Math.round(c.clientWidth*YMAX/XMAX)+"px";
+  c.style.height=FULL.matches?"":Math.round(c.clientWidth*HO/WO)+"px";
   const r=Math.min(window.devicePixelRatio||1,2000/c.clientWidth);
   c.width=Math.round(c.clientWidth*r);c.height=Math.round(c.clientHeight*r);ctx=c.getContext("2d");clampView();
 }
@@ -145,7 +166,8 @@ function paint(){                      // copy the current window of the world o
   ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle="#0f1720";ctx.fillRect(0,0,w,h);
   ctx.imageSmoothingEnabled=s<1.5;
   ctx.setTransform(s,0,0,s,w/2-cx*s,h/2-cy*s);ctx.drawImage(off,0,0);ctx.setTransform(1,0,0,1,0,0);
-  if(probe){const r=w/c.clientWidth;ctx.beginPath();ctx.arc((probe.wx-cx)*s+w/2,(probe.wy-cy)*s+h/2,6*r,0,7);ctx.strokeStyle="#fff";ctx.lineWidth=2*r;ctx.stroke();}
+  const m=probe&&project(probe.lon,probe.lat);
+  if(m){const r=w/c.clientWidth;ctx.beginPath();ctx.arc((m[0]-cx)*s+w/2,(m[1]-cy)*s+h/2,6*r,0,7);ctx.strokeStyle="#fff";ctx.lineWidth=2*r;ctx.stroke();}
   $("reset").hidden=z===1;c.style.touchAction=z>1||FULL.matches?"none":"pan-y";
 }
 const schedule=()=>{if(!queued){queued=true;requestAnimationFrame(()=>{queued=false;paint();});}};
@@ -159,6 +181,7 @@ function update(){
   threshold=+$("slider").value;
   $("dist").textContent=fmt(threshold); $("unit").textContent=miles?"Show km":"Show miles";
   $("boulder").setAttribute("aria-pressed",Math.round(boulderKm())===threshold);
+  document.querySelectorAll("[data-view]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.view===view));
   document.querySelectorAll("[data-preset]").forEach(b=>{const s=PRESETS[b.dataset.preset];
     b.setAttribute("aria-pressed",s.length===on.size&&s.every(k=>on.has(k)));});
   if(probe){const i=probe.i, ll=Math.abs(probe.lat).toFixed(1)+"°"+(probe.lat<0?"S":"N")+", "+Math.abs(probe.lon).toFixed(1)+"°"+(probe.lon<0?"W":"E");
@@ -180,8 +203,8 @@ function probeAt(clientX,clientY){
   const b=c.getBoundingClientRect(),r=c.width/b.width,s=fit()*z;
   const wx=((clientX-b.left)*r-c.width/2)/s+cx,wy=((clientY-b.top)*r-c.height/2)/s+cy;
   if(wx<0||wx>=WO||wy<0||wy>=HO)return;
-  const p=inverse((2*wx/WO-1)*XMAX,(1-2*wy/HO)*YMAX);if(!p)return;
-  probe={wx,wy,lon:p[0],lat:p[1],i:cell(...p)};$("probe").hidden=false;update();
+  const p=unproject(wx,wy);if(!p)return;
+  probe={lon:p[0],lat:p[1],i:cell(...p)};$("probe").hidden=false;update();
 }
 function gestures(){
   // Touch: two fingers pinch and drag; one finger drags once zoomed in (otherwise it scrolls the page); a tap measures
@@ -215,6 +238,7 @@ function gestures(){
     const b=c.getBoundingClientRect(),r=c.width/b.width;zoomAt((e.clientX-b.left)*r,(e.clientY-b.top)*r,Math.exp(-e.deltaY*0.01));schedule();},{passive:false});
   c.addEventListener("click",e=>{if(Date.now()-lastGesture>400)probeAt(e.clientX,e.clientY);});
   $("reset").onclick=()=>{z=1;clampView();paint();};
+  document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>{view=b.dataset.view;buildWorld();size();update();});
 }
 load().then(()=>{
   $("slider").value=Math.round(boulderKm());buildWorld();size();combine();update();gestures();
