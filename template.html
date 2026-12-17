@@ -55,8 +55,8 @@ h2{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)
 <div id="readout"><div id="pct">…</div><p id="caption">Unpacking map data</p></div>
 <div id="stage"><canvas id="map" role="img" aria-label="World map with far-from-water land highlighted"></canvas><button id="reset" hidden>Reset zoom</button></div>
 <div class="row" id="views"><button data-view="world">World</button><button data-view="north">North Pole</button><button data-view="south">South Pole</button></div>
-<p id="legend" style="margin-top:10px"><span class="key" style="background:var(--hot);margin-left:0"></span>farther<span class="key" style="background:var(--land)"></span>closer<span class="key" style="background:var(--water)"></span>water that counts. Tap the map to measure a spot. Pinch to zoom, or turn your phone sideways for a full-screen map.</p>
-<div class="panel" id="probe" hidden><div class="row" style="justify-content:space-between"><span id="probeText"></span><button id="useProbe">Use this distance</button></div></div>
+<p id="legend" style="margin-top:10px"><span class="key" style="background:var(--hot);margin-left:0"></span>farther<span class="key" style="background:var(--land)"></span>closer<span class="key" style="background:var(--water)"></span>water that counts. Tap the map to measure a spot; tap the marker again to remove it. Pinch to zoom, or turn your phone sideways for a full-screen map.</p>
+<div class="panel" id="probe" hidden><div class="row" style="justify-content:space-between"><span id="probeText"></span><span class="row"><button id="useProbe">Use this distance</button><button id="closeProbe" aria-label="Remove the marker">✕</button></span></div></div>
 <div class="panel" id="controls">
  <div class="row" style="justify-content:space-between"><span id="dist"></span>
   <span class="row" id="btns"><button id="unit"></button><button id="boulder">Boulder's distance</button></span></div>
@@ -69,7 +69,7 @@ h2{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)
  <div class="panel"><h2>Land included</h2>
   <label><input type="checkbox" id="ant" checked><span>Antarctica<small>Counts toward the percentage</small></span></label>
   <h2 style="margin-top:14px">Good to know</h2>
-  <p>Straight-line distance over the globe. All three views keep areas honest, so the orange you see is in proportion. The polar views each show one half of the globe, from the pole to the equator, while the percentage always counts all land. Map data: Natural Earth. State and province lines are shown for nine large countries, including the United States, Canada, Brazil, Russia, China, India and Australia. Grid cells are 0.25°, so shorelines look blocky up close. Antarctic ice shelves count as water.</p></div>
+  <p>Straight-line distance over the globe. All three views keep areas honest, so the orange you see is in proportion. The polar views show the whole globe with the pole in the middle, so the far side of the Earth is stretched around the rim. Map data: Natural Earth. State and province lines are shown for nine large countries, including the United States, Canada, Brazil, Russia, China, India and Australia. Grid cells are 0.25°, so shorelines look blocky up close. Antarctic ice shelves count as water.</p></div>
 </div>
 <script>
 const DATA="__DATA__", BORDERS="__BORDERS__", BOULDER=__BOULDER__;
@@ -109,8 +109,8 @@ function inverse(x,y){
 const cell=(lon,lat)=>Math.min(H-1,Math.floor((90-lat)*4))*W+Math.min(W-1,Math.floor((lon+180)*4));
 // The whole world is painted once onto a hidden canvas (WO x HO). The visible canvas shows a
 // zoomed and panned window onto it, so pinching never has to redo the projection maths.
-const MAXZOOM=8,R2=Math.SQRT2,c=$("map");
-let WO,HO,view="world";                // view: "world" (Equal Earth), "north" or "south" (Lambert azimuthal equal-area, one hemisphere)
+const MAXZOOM=8,R2=2,c=$("map");   // R2 = radius of a polar map: 2 reaches the opposite pole
+let WO,HO,view="world";                // view: "world" (Equal Earth), "north" or "south" (Lambert azimuthal equal-area, whole globe: the opposite pole becomes the outer rim)
 // Hidden-canvas pixel -> [lon,lat], or null if the pixel is outside the map
 function unproject(wx,wy){
   if(view==="world")return inverse((2*wx/WO-1)*XMAX,(1-2*wy/HO)*YMAX);
@@ -122,14 +122,13 @@ function unproject(wx,wy){
 function project(lon,lat){
   const l=lon*Math.PI/180,p=lat*Math.PI/180;
   if(view==="world"){const t=Math.asin(M*Math.sin(p));return[(l*Math.cos(t)/(M*dy(t))/XMAX+1)*WO/2,(1-fy(t)/YMAX)*HO/2];}
-  const n=view==="north";if(n?lat<0:lat>0)return null;
-  const rho=2*Math.sin((Math.PI/2-Math.abs(p))/2),x=rho*Math.sin(l),y=(n?-1:1)*rho*Math.cos(l);
+  const n=view==="north",rho=2*Math.sin((Math.PI/2-(n?p:-p))/2),x=rho*Math.sin(l),y=(n?-1:1)*rho*Math.cos(l);
   return[(x/R2+1)*WO/2,(1-y/R2)*HO/2];
 }
 const FULL=matchMedia("(orientation:landscape) and (max-height:540px)");
 let off,offctx,offimg,off32,paths, z=1,cx,cy, lastGesture=0, queued=false;
 function buildWorld(){
-  WO=view==="world"?2160:1500;HO=view==="world"?Math.round(WO*YMAX/XMAX):WO;z=1;cx=WO/2;cy=HO/2;
+  WO=view==="world"?2160:1800;HO=view==="world"?Math.round(WO*YMAX/XMAX):WO;z=1;cx=WO/2;cy=HO/2;
   paths=borders.map(set=>{const path=new Path2D();     // border lines, projected once per view
     for(const line of set){let pen=false,last=0;for(let k=0;k<line.length;k+=2){const q=project(line[k],line[k+1]);
       if(!q||(view==="world"&&Math.abs(line[k]-last)>180)){pen=false;last=line[k];continue;}   // lift the pen at the map edge
@@ -212,10 +211,13 @@ function setWater(next){
 for(const k of KEYS){const l=document.createElement("label");
   l.innerHTML=`<input type="checkbox" value="${k}" ${on.has(k)?"checked":""} ${k==="ocean"?"disabled":""}><span>${INFO[k][0]}<small>${INFO[k][1]}</small></span>`;
   l.firstChild.onchange=e=>{const s=new Set(on);e.target.checked?s.add(k):s.delete(k);setWater(s);};$("layers").append(l);}
+const clearProbe=()=>{probe=null;$("probe").hidden=true;paint();};
 function probeAt(clientX,clientY){
   const b=c.getBoundingClientRect(),r=c.width/b.width,s=fit()*z;
   const wx=((clientX-b.left)*r-c.width/2)/s+cx,wy=((clientY-b.top)*r-c.height/2)/s+cy;
   if(wx<0||wx>=WO||wy<0||wy>=HO)return;
+  const m=probe&&project(probe.lon,probe.lat);            // a tap on the marker itself removes it
+  if(m&&Math.hypot(m[0]-wx,m[1]-wy)*s/r<16){clearProbe();return;}
   const p=unproject(wx,wy);if(!p)return;
   probe={lon:p[0],lat:p[1],i:cell(...p)};$("probe").hidden=false;update();
 }
@@ -250,6 +252,7 @@ function gestures(){
   c.addEventListener("wheel",e=>{if(!e.ctrlKey&&!FULL.matches)return;e.preventDefault();
     const b=c.getBoundingClientRect(),r=c.width/b.width;zoomAt((e.clientX-b.left)*r,(e.clientY-b.top)*r,Math.exp(-e.deltaY*0.01));schedule();},{passive:false});
   c.addEventListener("click",e=>{if(Date.now()-lastGesture>400)probeAt(e.clientX,e.clientY);});
+  $("closeProbe").onclick=clearProbe;
   $("reset").onclick=()=>{z=1;clampView();paint();};
   document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>{view=b.dataset.view;buildWorld();size();update();});
 }
